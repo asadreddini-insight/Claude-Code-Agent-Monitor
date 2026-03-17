@@ -12,6 +12,7 @@ interface AgentCardProps {
 export function AgentCard({ agent, onClick }: AgentCardProps) {
   const navigate = useNavigate();
   const isActive = agent.status === "working" || agent.status === "connected";
+  const isWaiting = agent.status === "waiting";
 
   function handleClick() {
     if (onClick) {
@@ -25,7 +26,11 @@ export function AgentCard({ agent, onClick }: AgentCardProps) {
     <div
       onClick={handleClick}
       className={`card-hover p-4 cursor-pointer animate-fade-in ${
-        isActive ? "border-l-2 border-l-emerald-500/50" : ""
+        isWaiting
+          ? "border-l-2 border-l-orange-500/50"
+          : isActive
+            ? "border-l-2 border-l-emerald-500/50"
+            : ""
       }`}
     >
       <div className="flex items-start justify-between gap-3 mb-3">

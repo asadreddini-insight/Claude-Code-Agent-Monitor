@@ -33,16 +33,23 @@ export function Dashboard() {
 
   const load = useCallback(async () => {
     try {
-      const [statsRes, workingRes, connectedRes, idleRes, eventsRes, costRes] = await Promise.all([
-        api.stats.get(),
-        api.agents.list({ status: "working", limit: 20 }),
-        api.agents.list({ status: "connected", limit: 20 }),
-        api.agents.list({ status: "idle", limit: 20 }),
-        api.events.list({ limit: 15 }),
-        api.pricing.totalCost(),
-      ]);
+      const [statsRes, workingRes, connectedRes, idleRes, waitingRes, eventsRes, costRes] =
+        await Promise.all([
+          api.stats.get(),
+          api.agents.list({ status: "working", limit: 20 }),
+          api.agents.list({ status: "connected", limit: 20 }),
+          api.agents.list({ status: "idle", limit: 20 }),
+          api.agents.list({ status: "waiting", limit: 20 }),
+          api.events.list({ limit: 15 }),
+          api.pricing.totalCost(),
+        ]);
       setStats(statsRes);
-      const active = [...workingRes.agents, ...connectedRes.agents, ...idleRes.agents];
+      const active = [
+        ...workingRes.agents,
+        ...connectedRes.agents,
+        ...waitingRes.agents,
+        ...idleRes.agents,
+      ];
       setActiveAgents(active);
       setRecentEvents(eventsRes.events);
       setTotalCost(costRes.total_cost);
@@ -258,14 +265,23 @@ export function Dashboard() {
                     </div>
                   );
                 })}
-              {/* Show active subagents without a main agent in the active list */}
-              {activeAgents
-                .filter((a) => a.type === "subagent")
-                .map((agent) => (
-                  <div key={agent.id} className="ml-7">
-                    <AgentCard agent={agent} />
-                  </div>
-                ))}
+              {/* Show active subagents whose parent isn't in the active main agents list */}
+              {(() => {
+                const mainIds = new Set(
+                  activeAgents.filter((a) => a.type === "main").map((a) => a.id)
+                );
+                return activeAgents
+                  .filter(
+                    (a) =>
+                      a.type === "subagent" &&
+                      (!a.parent_agent_id || !mainIds.has(a.parent_agent_id))
+                  )
+                  .map((agent) => (
+                    <div key={agent.id} className="ml-7">
+                      <AgentCard agent={agent} />
+                    </div>
+                  ));
+              })()}
             </div>
           )}
         </div>

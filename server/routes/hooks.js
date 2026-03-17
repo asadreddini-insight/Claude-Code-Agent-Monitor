@@ -158,12 +158,13 @@ const processEvent = db.transaction((hookType, data) => {
 
       // Update main agent status for any non-terminal state.
       // Skip only if already completed/error (stale event after SessionEnd).
-      // "idle" → "working" is the normal transition when a new turn starts after Stop.
+      // "waiting"/"idle" → "working" is the normal transition when user responds.
       if (
         mainAgent &&
         (mainAgent.status === "working" ||
           mainAgent.status === "connected" ||
-          mainAgent.status === "idle")
+          mainAgent.status === "idle" ||
+          mainAgent.status === "waiting")
       ) {
         stmts.updateAgent.run(null, "working", null, toolName, null, null, mainAgentId);
         broadcast("agent_updated", stmts.getAgent.get(mainAgentId));
@@ -202,11 +203,11 @@ const processEvent = db.transaction((hookType, data) => {
       // They complete individually via SubagentStop, or all at once on SessionEnd.
       const now = new Date().toISOString();
 
-      // Set main agent to idle (waiting for user), not completed.
-      // For non-tool turns the agent may already be "idle" — still update it
+      // Set main agent to waiting (waiting for user input), not completed.
+      // For non-tool turns the agent may already be "waiting" — still update it
       // so the timestamp and activity log reflect that a turn completed.
       if (mainAgent && mainAgent.status !== "completed" && mainAgent.status !== "error") {
-        stmts.updateAgent.run(null, "idle", null, null, null, null, mainAgentId);
+        stmts.updateAgent.run(null, "waiting", null, null, null, null, mainAgentId);
         broadcast("agent_updated", stmts.getAgent.get(mainAgentId));
       }
 
@@ -332,6 +333,18 @@ const processEvent = db.transaction((hookType, data) => {
         summary = msg;
       } else {
         summary = msg;
+      }
+
+      // Set agent to "waiting" when Claude is waiting for user attention
+      const notifType = data.notification_type;
+      if (
+        (notifType === "permission_prompt" || notifType === "idle_prompt") &&
+        mainAgent &&
+        mainAgent.status !== "completed" &&
+        mainAgent.status !== "error"
+      ) {
+        stmts.updateAgent.run(null, "waiting", null, null, null, null, mainAgentId);
+        broadcast("agent_updated", stmts.getAgent.get(mainAgentId));
       }
       break;
     }

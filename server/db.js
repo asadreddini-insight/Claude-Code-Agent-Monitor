@@ -54,7 +54,7 @@ db.exec(`
     name TEXT NOT NULL,
     type TEXT NOT NULL DEFAULT 'main' CHECK(type IN ('main','subagent')),
     subagent_type TEXT,
-    status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','connected','working','completed','error')),
+    status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','connected','working','waiting','completed','error')),
     task TEXT,
     current_tool TEXT,
     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -203,6 +203,80 @@ try {
   ).run();
 }
 
+// Migrate: fix FK references that may point to 'agents_old' (from a partial prior migration)
+// and ensure agents table has 'waiting' status in CHECK constraint.
+{
+  const eventsSchema = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='events'"
+  ).get();
+  const hasBrokenFK = eventsSchema && eventsSchema.sql.includes("agents_old");
+
+  const agentsSchema = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='agents'"
+  ).get();
+  const needsWaiting = agentsSchema && !agentsSchema.sql.includes("'waiting'");
+
+  if (hasBrokenFK || needsWaiting) {
+    db.pragma("foreign_keys = OFF");
+
+    // Rebuild agents table if needed
+    if (needsWaiting) {
+      db.exec("DROP TABLE IF EXISTS agents_old");
+      db.prepare("ALTER TABLE agents RENAME TO agents_old").run();
+      db.exec(`
+        CREATE TABLE agents (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL DEFAULT 'main' CHECK(type IN ('main','subagent')),
+          subagent_type TEXT,
+          status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','connected','working','waiting','completed','error')),
+          task TEXT,
+          current_tool TEXT,
+          started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ended_at TEXT,
+          parent_agent_id TEXT,
+          metadata TEXT,
+          updated_at TEXT NOT NULL DEFAULT '',
+          FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+          FOREIGN KEY (parent_agent_id) REFERENCES agents(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agents_session ON agents(session_id);
+        CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status);
+      `);
+      db.prepare("INSERT INTO agents SELECT * FROM agents_old").run();
+      db.prepare("DROP TABLE agents_old").run();
+    }
+
+    // Rebuild events table if FK points to agents_old
+    if (hasBrokenFK) {
+      db.exec("DROP TABLE IF EXISTS events_old");
+      db.prepare("ALTER TABLE events RENAME TO events_old").run();
+      db.exec(`
+        CREATE TABLE events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          agent_id TEXT,
+          event_type TEXT NOT NULL,
+          tool_name TEXT,
+          summary TEXT,
+          data TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+          FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
+        CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
+        CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at DESC);
+      `);
+      db.prepare("INSERT INTO events SELECT * FROM events_old").run();
+      db.prepare("DROP TABLE events_old").run();
+    }
+
+    db.pragma("foreign_keys = ON");
+  }
+}
+
 // Startup cleanup: mark stale active sessions as completed.
 // Legacy sessions (created before SessionEnd hook) will never receive a SessionEnd event,
 // so they stay "active" forever. Complete any active session whose last event is older than
@@ -222,13 +296,29 @@ db.prepare(
 `
 ).run();
 
+// Startup repair: create missing main agents for sessions that lost them (e.g. partial migration)
+db.prepare(`
+  INSERT OR IGNORE INTO agents (id, session_id, name, type, status, started_at, updated_at)
+  SELECT s.id || '-main', s.id, 'Main Agent — ' || s.name, 'main',
+    CASE WHEN s.status = 'active' THEN 'waiting' ELSE 'completed' END,
+    s.started_at, s.started_at
+  FROM sessions s
+  WHERE NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = s.id || '-main')
+`).run();
+
+// Startup repair: fix subagents with missing parent_agent_id
+db.prepare(`
+  UPDATE agents SET parent_agent_id = session_id || '-main'
+  WHERE type = 'subagent' AND (parent_agent_id IS NULL OR parent_agent_id = '')
+`).run();
+
 // Startup cleanup: complete orphaned agents on finished sessions
 db.prepare(
   `
   UPDATE agents SET
     status = 'completed',
     ended_at = COALESCE(ended_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-  WHERE status IN ('working', 'connected', 'idle')
+  WHERE status IN ('working', 'connected', 'idle', 'waiting')
     AND session_id IN (SELECT id FROM sessions WHERE status IN ('completed', 'error', 'abandoned'))
 `
 ).run();
@@ -299,7 +389,7 @@ const stmts = {
     SELECT
       (SELECT COUNT(*) FROM sessions) as total_sessions,
       (SELECT COUNT(*) FROM sessions WHERE status = 'active') as active_sessions,
-      (SELECT COUNT(*) FROM agents WHERE status IN ('working', 'connected', 'idle')) as active_agents,
+      (SELECT COUNT(*) FROM agents WHERE status IN ('working', 'connected', 'idle', 'waiting')) as active_agents,
       (SELECT COUNT(*) FROM agents) as total_agents,
       (SELECT COUNT(*) FROM events) as total_events
   `),

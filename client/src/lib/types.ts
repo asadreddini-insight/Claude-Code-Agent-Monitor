@@ -1,5 +1,5 @@
 export type SessionStatus = "active" | "completed" | "error" | "abandoned";
-export type AgentStatus = "idle" | "connected" | "working" | "completed" | "error";
+export type AgentStatus = "idle" | "connected" | "working" | "waiting" | "completed" | "error";
 export type AgentType = "main" | "subagent";
 
 export interface Session {
@@ -131,6 +131,12 @@ export const STATUS_CONFIG: Record<
     color: "text-emerald-400",
     bg: "bg-emerald-500/10 border-emerald-500/20",
     dot: "bg-emerald-400",
+  },
+  waiting: {
+    label: "Waiting",
+    color: "text-orange-400",
+    bg: "bg-orange-500/10 border-orange-500/20",
+    dot: "bg-orange-400",
   },
   completed: {
     label: "Completed",

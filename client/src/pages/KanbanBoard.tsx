@@ -7,7 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { STATUS_CONFIG } from "../lib/types";
 import type { Agent, AgentStatus } from "../lib/types";
 
-const COLUMNS: AgentStatus[] = ["idle", "connected", "working", "completed", "error"];
+const COLUMNS: AgentStatus[] = ["idle", "connected", "working", "waiting", "completed", "error"];
 const COLUMN_PAGE_SIZE = 10;
 
 export function KanbanBoard() {
