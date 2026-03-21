@@ -19,6 +19,7 @@ function extractTokensFromTranscript(transcriptPath) {
     const content = fs.readFileSync(transcriptPath, "utf8");
     const tokensByModel = {};
     let compaction = null;
+    let lastContextTokens = 0;
     for (const line of content.split("\n")) {
       if (!line) continue;
       try {
@@ -46,15 +47,24 @@ function extractTokensFromTranscript(transcriptPath) {
         tokensByModel[model].output += msg.usage.output_tokens || 0;
         tokensByModel[model].cacheRead += msg.usage.cache_read_input_tokens || 0;
         tokensByModel[model].cacheWrite += msg.usage.cache_creation_input_tokens || 0;
+
+        // Track the last turn's total context window size
+        // (input + cache_read + cache_creation = full context sent to the model)
+        const turnContext =
+          (msg.usage.input_tokens || 0) +
+          (msg.usage.cache_read_input_tokens || 0) +
+          (msg.usage.cache_creation_input_tokens || 0);
+        if (turnContext > 0) lastContextTokens = turnContext;
       } catch {
         continue;
       }
     }
     const hasTokens = Object.keys(tokensByModel).length > 0;
-    if (!hasTokens && !compaction) return null;
+    if (!hasTokens && !compaction && !lastContextTokens) return null;
     return {
       tokensByModel: hasTokens ? tokensByModel : null,
       compaction,
+      lastContextTokens,
     };
   } catch {
     return null;
@@ -117,6 +127,34 @@ const processEvent = db.transaction((hookType, data) => {
       stmts.reactivateAgent.run(mainAgentId);
       mainAgent = stmts.getAgent.get(mainAgentId);
       broadcast("agent_updated", mainAgent);
+    }
+  }
+
+  // Link container sessions to task queue for orchestration dashboard
+  if (data.task_id) {
+    const existingOrch = stmts.getOrchestrationSession?.get(sessionId);
+    if (!existingOrch) {
+      let parentSessionId = null;
+      if (data.worker_tier === "worker") {
+        // Find the executive session that created this task
+        const task = stmts.getTaskFromCache?.get(data.task_id);
+        if (task?.created_by) {
+          const execSession = stmts.getOrchestrationSessionByWorkerId?.get(task.created_by);
+          parentSessionId = execSession?.session_id || null;
+        }
+      }
+      stmts.insertOrchestrationSession.run(
+        sessionId,
+        data.worker_id || "unknown",
+        data.task_id,
+        data.worker_tier || "worker",
+        parentSessionId
+      );
+      broadcast("orchestration_updated", {
+        session_id: sessionId,
+        task_id: data.task_id,
+        worker_tier: data.worker_tier,
+      });
     }
   }
 
@@ -427,6 +465,11 @@ const processEvent = db.transaction((hookType, data) => {
             tokens.cacheWrite
           );
         }
+      }
+
+      // Update context window size on the session
+      if (result.lastContextTokens > 0) {
+        stmts.updateContextWindow.run(result.lastContextTokens, sessionId);
       }
     }
   }
