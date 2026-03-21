@@ -106,6 +106,33 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
   CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
+
+  CREATE TABLE IF NOT EXISTS orchestration_sessions (
+      session_id    TEXT PRIMARY KEY,
+      worker_id     TEXT NOT NULL,
+      task_id       TEXT,
+      worker_tier   TEXT NOT NULL DEFAULT 'worker',
+      parent_session_id TEXT,
+      created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+      FOREIGN KEY (parent_session_id) REFERENCES sessions(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS task_queue_cache (
+      id            TEXT PRIMARY KEY,
+      parent_id     TEXT,
+      title         TEXT,
+      status        TEXT,
+      project       TEXT,
+      created_by    TEXT,
+      claimed_by    TEXT,
+      checkpoint    TEXT,
+      retry_count   INTEGER,
+      error         TEXT,
+      created_at    TEXT,
+      updated_at    TEXT,
+      synced_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
 `);
 
 // Seed default model pricing if table is empty
@@ -201,6 +228,13 @@ try {
   db.prepare(
     "ALTER TABLE token_usage ADD COLUMN baseline_cache_write INTEGER NOT NULL DEFAULT 0"
   ).run();
+}
+
+// Migrate: add context_window column to sessions for tracking current context size
+try {
+  db.prepare("SELECT context_window FROM sessions LIMIT 1").get();
+} catch {
+  db.prepare("ALTER TABLE sessions ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0").run();
 }
 
 // Migrate: fix FK references that may point to 'agents_old' (from a partial prior migration)
@@ -366,6 +400,9 @@ const stmts = {
   touchSession: db.prepare(
     "UPDATE sessions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
   ),
+  updateContextWindow: db.prepare(
+    "UPDATE sessions SET context_window = ? WHERE id = ?"
+  ),
   findStaleSessions: db.prepare(
     `SELECT id FROM sessions
      WHERE status = 'active' AND id != ?
@@ -498,6 +535,40 @@ const stmts = {
     SELECT ROUND(CAST(COUNT(*) AS REAL) / MAX(1, (SELECT COUNT(*) FROM sessions)), 1) as avg
     FROM events
   `),
+
+  // Orchestration
+  insertOrchestrationSession: db.prepare(
+    `INSERT OR REPLACE INTO orchestration_sessions (session_id, worker_id, task_id, worker_tier, parent_session_id)
+     VALUES (?, ?, ?, ?, ?)`
+  ),
+  getOrchestrationSession: db.prepare(
+    `SELECT * FROM orchestration_sessions WHERE session_id = ?`
+  ),
+  getOrchestrationSessionByWorkerId: db.prepare(
+    `SELECT * FROM orchestration_sessions WHERE worker_id = ?`
+  ),
+  listOrchestrationSessions: db.prepare(
+    `SELECT os.*, s.status as session_status, s.name as session_name
+     FROM orchestration_sessions os
+     JOIN sessions s ON os.session_id = s.id
+     ORDER BY os.created_at DESC`
+  ),
+
+  // Task queue cache
+  upsertTaskCache: db.prepare(
+    `INSERT OR REPLACE INTO task_queue_cache
+     (id, parent_id, title, status, project, created_by, claimed_by, checkpoint, retry_count, error, created_at, updated_at, synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`
+  ),
+  listTaskCache: db.prepare(
+    `SELECT * FROM task_queue_cache ORDER BY created_at DESC`
+  ),
+  getTaskFromCache: db.prepare(
+    `SELECT * FROM task_queue_cache WHERE id = ?`
+  ),
+  taskCacheStats: db.prepare(
+    `SELECT status, COUNT(*) as count FROM task_queue_cache GROUP BY status`
+  ),
 };
 
 module.exports = { db, stmts, DB_PATH };
