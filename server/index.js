@@ -207,6 +207,28 @@ if (require.main === module) {
     console.log(`Task queue polling: ${TASK_QUEUE_PATH}`);
   }
 
+  // Sync user task statuses from task_queue_cache (runs regardless of TASK_QUEUE_PATH)
+  setInterval(() => {
+    try {
+      const dispatchedTasks = cleanupDb.stmts.listUserTasksByStatus.all("dispatched", 100, 0);
+      for (const ut of dispatchedTasks) {
+        if (!ut.dispatched_task_id) continue;
+        const cached = cleanupDb.stmts.getTaskFromCache.get(ut.dispatched_task_id);
+        if (cached && cached.status === "completed") {
+          cleanupDb.stmts.syncUserTaskStatus.run("completed", ut.dispatched_task_id);
+          broadcast("task:updated", { id: ut.id, status: "completed" });
+        } else if (cached && cached.status === "failed") {
+          cleanupDb.stmts.syncUserTaskStatus.run("ready", ut.dispatched_task_id);
+          broadcast("task:updated", { id: ut.id, status: "ready" });
+        }
+      }
+    } catch (err) {
+      if (process.env.NODE_ENV !== "production") {
+        console.error("User task sync error:", err.message);
+      }
+    }
+  }, 10000);
+
   // === Orchestration: Checkpoint watcher ===
   // Watches _Claude/checkpoints/ for real-time phase progress updates
   const VAULT_CHECKPOINT_DIR = process.env.VAULT_CHECKPOINT_DIR || null;
