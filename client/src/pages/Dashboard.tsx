@@ -12,6 +12,11 @@ import {
   ChevronDown,
   ChevronRight,
   Gauge,
+  ListTodo,
+  Server,
+  CheckCircle2,
+  ShieldAlert,
+  ExternalLink,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { eventBus } from "../lib/eventBus";
@@ -20,7 +25,10 @@ import { AgentCard } from "../components/AgentCard";
 import { AgentStatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { timeAgo, fmt, fmtCost } from "../lib/format";
-import type { Stats, Agent, Session, DashboardEvent, WSMessage, UsageData } from "../lib/types";
+import type { Stats, Agent, Session, DashboardEvent, WSMessage, UsageData, OrchestrationStats, TaskQueueItem, SecurityAlert } from "../lib/types";
+import { TASK_STATUS_CONFIG } from "../lib/types";
+
+const DEFAULT_ORCH_STATS: OrchestrationStats = { pending: 0, claimed: 0, running: 0, completed: 0, failed: 0, active_workers: 0 };
 
 export function Dashboard() {
   const navigate = useNavigate();
@@ -33,10 +41,13 @@ export function Dashboard() {
   const [expandedAgents, setExpandedAgents] = useState<Set<string>>(new Set());
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [orchStats, setOrchStats] = useState<OrchestrationStats>(DEFAULT_ORCH_STATS);
+  const [orchTasks, setOrchTasks] = useState<TaskQueueItem[]>([]);
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlert[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const [statsRes, workingRes, connectedRes, idleRes, waitingRes, eventsRes, costRes, usageRes] =
+      const [statsRes, workingRes, connectedRes, idleRes, waitingRes, eventsRes, costRes, usageRes, orchStatsRes, orchTreeRes, alertsRes] =
         await Promise.all([
           api.stats.get(),
           api.agents.list({ status: "working", limit: 20 }),
@@ -46,8 +57,14 @@ export function Dashboard() {
           api.events.list({ limit: 15 }),
           api.pricing.totalCost(),
           api.usage.get().catch(() => null),
+          fetch("/api/orchestration/stats").then(r => r.json()).catch(() => DEFAULT_ORCH_STATS),
+          fetch("/api/orchestration/tree").then(r => r.json()).catch(() => ({ tasks: [] })),
+          fetch("/api/orchestration/alerts").then(r => r.json()).catch(() => ({ alerts: [] })),
         ]);
       setUsage(usageRes);
+      setOrchStats(orchStatsRes ?? DEFAULT_ORCH_STATS);
+      setOrchTasks((orchTreeRes?.tasks ?? []) as TaskQueueItem[]);
+      setSecurityAlerts((alertsRes?.alerts ?? []) as SecurityAlert[]);
       setStats(statsRes);
       const active = [
         ...workingRes.agents,
@@ -107,7 +124,9 @@ export function Dashboard() {
         msg.type === "agent_created" ||
         msg.type === "agent_updated" ||
         msg.type === "session_created" ||
-        msg.type === "session_updated"
+        msg.type === "session_updated" ||
+        msg.type === "task_queue_updated" ||
+        msg.type === "orchestration_updated"
       ) {
         load();
       }
@@ -133,12 +152,23 @@ export function Dashboard() {
     <div className="space-y-8 animate-fade-in">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-gray-100 mb-1">Dashboard</h2>
-          <p className="text-sm text-gray-500">Real-time overview of Claude Code agent activity</p>
+          <h2 className="text-xl font-semibold text-gray-100 mb-1">Control Centre</h2>
+          <p className="text-sm text-gray-500">Unified view of agents, workers, tasks, and security</p>
         </div>
         <button onClick={load} className="btn-ghost flex-shrink-0">
           <RefreshCw className="w-4 h-4" /> Refresh
         </button>
+      </div>
+
+      {/* Worker Architecture */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard label="Task Queue" value={orchStats.pending + orchStats.running} icon={ListTodo}
+          trend={`${orchStats.pending} pending · ${orchStats.running} running`} accentColor="text-violet-400" />
+        <StatCard label="Active Workers" value={orchStats.active_workers} icon={Server} accentColor="text-blue-400" />
+        <StatCard label="Completed Tasks" value={orchStats.completed} icon={CheckCircle2} accentColor="text-emerald-400"
+          trend={orchStats.failed > 0 ? `${orchStats.failed} failed` : undefined} />
+        <StatCard label="Security Alerts" value={securityAlerts.length} icon={ShieldAlert}
+          accentColor={securityAlerts.length > 0 ? "text-red-400" : "text-emerald-400"} />
       </div>
 
       {/* Stats row */}
@@ -267,6 +297,52 @@ export function Dashboard() {
                 </>
               );
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Links */}
+      <div className="flex gap-2 flex-wrap">
+        <button onClick={() => navigate("/orchestration")} className="btn-ghost text-xs flex items-center gap-1.5">
+          <GitBranch className="w-3.5 h-3.5 text-violet-400" /> Orchestration View
+          <ExternalLink className="w-3 h-3" />
+        </button>
+        {securityAlerts.length > 0 && (
+          <button onClick={() => navigate("/orchestration")} className="btn-ghost text-xs text-red-400 flex items-center gap-1.5">
+            <ShieldAlert className="w-3.5 h-3.5" /> {securityAlerts.length} Security Alert{securityAlerts.length !== 1 ? "s" : ""}
+            <ExternalLink className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      {/* Active Tasks Mini-View */}
+      {orchTasks.length > 0 && (
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-medium text-gray-300 flex items-center gap-2">
+              <ListTodo className="w-4 h-4 text-violet-400" />
+              Active Tasks
+            </h3>
+            <button onClick={() => navigate("/orchestration")} className="btn-ghost text-xs flex items-center gap-1">
+              View Tree <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {orchTasks.filter(t => t.status === "running" || t.status === "claimed").slice(0, 6).map(task => {
+              const statusCfg = TASK_STATUS_CONFIG[task.status] ?? { icon: "○", color: "text-gray-400", label: task.status };
+              return (
+                <div key={task.id} className="card p-3 hover:bg-surface-2/50 cursor-pointer" onClick={() => navigate("/orchestration")}>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={statusCfg.color}>{statusCfg.icon}</span>
+                    <span className="text-xs text-gray-200 truncate font-medium">{task.title}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] text-gray-500">
+                    {task.checkpoint && <span>Phase: {task.checkpoint}</span>}
+                    <span>{task.sessions?.length || 0} agent{(task.sessions?.length || 0) !== 1 ? "s" : ""}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

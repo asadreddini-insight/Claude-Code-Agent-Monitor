@@ -137,7 +137,7 @@ export interface UsageData {
 }
 
 export interface WSMessage {
-  type: "session_created" | "session_updated" | "agent_created" | "agent_updated" | "new_event";
+  type: "session_created" | "session_updated" | "agent_created" | "agent_updated" | "new_event" | "task_queue_updated" | "orchestration_updated";
   data: Session | Agent | DashboardEvent;
   timestamp: string;
 }
