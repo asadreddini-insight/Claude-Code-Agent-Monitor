@@ -1,0 +1,129 @@
+const { Router } = require("express");
+const crypto = require("crypto");
+const path = require("path");
+const fs = require("fs");
+const { stmts } = require("../db");
+const { broadcast } = require("../websocket");
+
+const router = Router();
+
+const REPOS_DIR = path.join(
+  process.env.HOME || process.env.USERPROFILE || "/",
+  "Documents",
+  "github-repos"
+);
+
+// Helper: parse task row (deserialize JSON fields)
+function parseTask(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    file_paths: row.file_paths ? JSON.parse(row.file_paths) : [],
+    ai_review_result: row.ai_review_result ? JSON.parse(row.ai_review_result) : null,
+  };
+}
+
+// GET /api/tasks/projects — must be before /:id
+router.get("/projects", (_req, res) => {
+  try {
+    if (!fs.existsSync(REPOS_DIR)) {
+      return res.json({ projects: [] });
+    }
+    const entries = fs.readdirSync(REPOS_DIR, { withFileTypes: true });
+    const projects = entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+      .map((e) => ({
+        name: e.name,
+        path: path.join(REPOS_DIR, e.name),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ projects });
+  } catch (err) {
+    res.status(500).json({ error: { code: "PROJECTS_ERROR", message: err.message } });
+  }
+});
+
+// GET /api/tasks
+router.get("/", (req, res) => {
+  const { status, priority, limit = "50", offset = "0" } = req.query;
+  const lim = Math.min(parseInt(limit, 10) || 50, 200);
+  const off = parseInt(offset, 10) || 0;
+
+  let rows;
+  if (status && priority) {
+    rows = stmts.listUserTasksByStatusAndPriority.all(status, priority, lim, off);
+  } else if (status) {
+    rows = stmts.listUserTasksByStatus.all(status, lim, off);
+  } else if (priority) {
+    rows = stmts.listUserTasksByPriority.all(priority, lim, off);
+  } else {
+    rows = stmts.listUserTasks.all(lim, off);
+  }
+  res.json({ tasks: rows.map(parseTask), limit: lim, offset: off });
+});
+
+// GET /api/tasks/:id
+router.get("/:id", (req, res) => {
+  const row = stmts.getUserTask.get(req.params.id);
+  if (!row) {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "Task not found" } });
+  }
+  res.json({ task: parseTask(row) });
+});
+
+// POST /api/tasks
+router.post("/", (req, res) => {
+  const { title, description, priority } = req.body;
+  if (!title || !title.trim()) {
+    return res.status(400).json({ error: { code: "VALIDATION", message: "Title is required" } });
+  }
+  const id = crypto.randomUUID();
+  stmts.insertUserTask.run(id, title.trim(), description?.trim() || null, priority || "medium");
+  const task = parseTask(stmts.getUserTask.get(id));
+  broadcast("task:created", task);
+  res.status(201).json({ task });
+});
+
+// PUT /api/tasks/:id
+router.put("/:id", (req, res) => {
+  const existing = stmts.getUserTask.get(req.params.id);
+  if (!existing) {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "Task not found" } });
+  }
+  const {
+    title, description, expectations, file_paths,
+    project_root, priority, status, target,
+    dispatched_task_id, ai_review_result,
+  } = req.body;
+
+  stmts.updateUserTask.run(
+    title ?? null,
+    description ?? null,
+    expectations ?? null,
+    file_paths ? JSON.stringify(file_paths) : null,
+    project_root ?? null,
+    priority ?? null,
+    status ?? null,
+    target ?? null,
+    dispatched_task_id ?? null,
+    ai_review_result ? JSON.stringify(ai_review_result) : null,
+    req.params.id
+  );
+
+  const task = parseTask(stmts.getUserTask.get(req.params.id));
+  broadcast("task:updated", task);
+  res.json({ task });
+});
+
+// DELETE /api/tasks/:id
+router.delete("/:id", (req, res) => {
+  const existing = stmts.getUserTask.get(req.params.id);
+  if (!existing) {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "Task not found" } });
+  }
+  stmts.deleteUserTask.run(req.params.id);
+  broadcast("task:deleted", { id: req.params.id });
+  res.json({ deleted: true });
+});
+
+module.exports = router;
