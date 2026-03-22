@@ -9,7 +9,7 @@
 const http = require("http");
 
 const hookType = process.argv[2] || "unknown";
-const port = parseInt(process.env.CLAUDE_DASHBOARD_PORT || "4820", 10);
+const port = parseInt(process.env.CLAUDE_DASHBOARD_PORT || "4821", 10);
 
 let input = "";
 
