@@ -2,6 +2,7 @@ const { Router } = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
+const { execFile } = require("child_process");
 const { stmts } = require("../db");
 const { broadcast } = require("../websocket");
 
@@ -21,6 +22,53 @@ function parseTask(row) {
     file_paths: row.file_paths ? JSON.parse(row.file_paths) : [],
     ai_review_result: row.ai_review_result ? JSON.parse(row.ai_review_result) : null,
   };
+}
+
+const AI_REVIEW_TIMEOUT = 60000;
+
+const AI_REVIEW_PROMPT_TEMPLATE = `You are reviewing a task before it gets dispatched to an AI executive agent.
+Assess whether the task has enough context for an agent to successfully deliver.
+
+Task: {title}
+Description: {description}
+Expectations: {expectations}
+File paths: {file_paths}
+
+--- File contents ---
+{file_snippets}
+---
+
+Respond with JSON only:
+{
+  "passed": true/false,
+  "suggestions": ["suggestion 1", "suggestion 2"]
+}
+
+Return passed=true if the task is clear enough to dispatch.
+Return passed=false with suggestions if critical context is missing.`;
+
+function buildReviewPrompt(task) {
+  let fileSnippets = "";
+  for (const filePath of task.file_paths) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const content = fs.readFileSync(filePath, "utf8");
+        const lines = content.split("\n").slice(0, 100).join("\n");
+        fileSnippets += `\n### ${filePath}\n${lines}\n`;
+      } else {
+        fileSnippets += `\n### ${filePath}\n[FILE NOT FOUND]\n`;
+      }
+    } catch {
+      fileSnippets += `\n### ${filePath}\n[READ ERROR]\n`;
+    }
+  }
+
+  return AI_REVIEW_PROMPT_TEMPLATE
+    .replace("{title}", task.title || "")
+    .replace("{description}", task.description || "(none)")
+    .replace("{expectations}", task.expectations || "(none)")
+    .replace("{file_paths}", task.file_paths.join(", ") || "(none)")
+    .replace("{file_snippets}", fileSnippets || "(no files)");
 }
 
 // GET /api/tasks/projects — must be before /:id
@@ -124,6 +172,74 @@ router.delete("/:id", (req, res) => {
   stmts.deleteUserTask.run(req.params.id);
   broadcast("task:deleted", { id: req.params.id });
   res.json({ deleted: true });
+});
+
+// POST /api/tasks/:id/ai-review
+router.post("/:id/ai-review", (req, res) => {
+  const row = stmts.getUserTask.get(req.params.id);
+  if (!row) {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "Task not found" } });
+  }
+  const task = parseTask(row);
+  const prompt = buildReviewPrompt(task);
+
+  execFile(
+    "claude",
+    ["-p", prompt, "--output-format", "json"],
+    { timeout: AI_REVIEW_TIMEOUT, maxBuffer: 1024 * 1024 },
+    (err, stdout, _stderr) => {
+      if (err) {
+        const result = {
+          passed: null,
+          suggestions: [],
+          error: err.killed ? "Review timed out" : err.message,
+          reviewed_at: new Date().toISOString(),
+        };
+        stmts.updateUserTask.run(
+          null, null, null, null, null, null, null, null, null,
+          JSON.stringify(result),
+          req.params.id
+        );
+        return res.json({ review: result });
+      }
+
+      try {
+        // claude --output-format json wraps in {"result": "..."}
+        const outer = JSON.parse(stdout);
+        const content = typeof outer.result === "string" ? outer.result : JSON.stringify(outer.result);
+        // Extract JSON from the content (may have markdown fences)
+        const jsonMatch = content.match(/\{[\s\S]*\}/);
+        const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { passed: null, suggestions: ["Could not parse AI response"] };
+
+        const result = {
+          passed: !!parsed.passed,
+          suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+          reviewed_at: new Date().toISOString(),
+        };
+
+        stmts.updateUserTask.run(
+          null, null, null, null, null, null, null, null, null,
+          JSON.stringify(result),
+          req.params.id
+        );
+
+        res.json({ review: result });
+      } catch (parseErr) {
+        const result = {
+          passed: null,
+          suggestions: [],
+          error: "Failed to parse AI response",
+          reviewed_at: new Date().toISOString(),
+        };
+        stmts.updateUserTask.run(
+          null, null, null, null, null, null, null, null, null,
+          JSON.stringify(result),
+          req.params.id
+        );
+        res.json({ review: result });
+      }
+    }
+  );
 });
 
 // POST /api/tasks/:id/validate
