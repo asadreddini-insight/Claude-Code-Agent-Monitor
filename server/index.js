@@ -168,7 +168,13 @@ if (require.main === module) {
     if (!TASK_QUEUE_PATH || !_tqDatabase) return;
     try {
       if (!fs.existsSync(TASK_QUEUE_PATH)) return;
-      const tqDb = new _tqDatabase(TASK_QUEUE_PATH, { readonly: true });
+      // Copy to temp file before opening — VirtioFS (Podman on macOS) doesn't
+      // support the file locking SQLite requires on volume mounts
+      const os = require("os");
+      const tmpPath = path.join(os.tmpdir(), "task-queue-sync.db");
+      fs.copyFileSync(TASK_QUEUE_PATH, tmpPath);
+
+      const tqDb = new _tqDatabase(tmpPath, { readonly: true });
       tqDb.pragma("busy_timeout = 2000");
 
       const tasks = tqDb.prepare("SELECT * FROM tasks").all();
@@ -183,6 +189,7 @@ if (require.main === module) {
       });
       sync();
       tqDb.close();
+      try { fs.unlinkSync(tmpPath); } catch {}
 
       broadcast("task_queue_updated", { count: tasks.length });
     } catch (err) {
