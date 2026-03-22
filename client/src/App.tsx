@@ -8,6 +8,7 @@ import { SessionDetail } from "./pages/SessionDetail";
 import { ActivityFeed } from "./pages/ActivityFeed";
 import { Analytics } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
+import { Orchestration } from "./pages/Orchestration";
 import { NotFound } from "./pages/NotFound";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useNotifications } from "./hooks/useNotifications";
@@ -28,6 +29,7 @@ export default function App() {
         <Route element={<Layout wsConnected={connected} />}>
           <Route index element={<Dashboard />} />
           <Route path="kanban" element={<KanbanBoard />} />
+          <Route path="orchestration" element={<Orchestration />} />
           <Route path="sessions" element={<Sessions />} />
           <Route path="sessions/:id" element={<SessionDetail />} />
           <Route path="activity" element={<ActivityFeed />} />

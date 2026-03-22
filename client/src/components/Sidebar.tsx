@@ -12,11 +12,13 @@ import {
   Globe,
   PanelLeftClose,
   PanelLeftOpen,
+  GitBranch,
 } from "lucide-react";
 
 const NAV_ITEMS = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/kanban", icon: Columns3, label: "Agent Board" },
+  { to: "/orchestration", icon: GitBranch, label: "Orchestration" },
   { to: "/sessions", icon: FolderOpen, label: "Sessions" },
   { to: "/activity", icon: Activity, label: "Activity Feed" },
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
