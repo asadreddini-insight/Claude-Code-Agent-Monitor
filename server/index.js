@@ -3,6 +3,7 @@ if (!process.env.NODE_ENV) process.env.NODE_ENV = "production";
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
+const fs = require("fs");
 const http = require("http");
 const { initWebSocket } = require("./websocket");
 
@@ -14,6 +15,7 @@ const hooksRouter = require("./routes/hooks");
 const analyticsRouter = require("./routes/analytics");
 const pricingRouter = require("./routes/pricing");
 const settingsRouter = require("./routes/settings");
+const orchestrationRouter = require("./routes/orchestration");
 
 function createApp() {
   const app = express();
@@ -29,9 +31,26 @@ function createApp() {
   app.use("/api/analytics", analyticsRouter);
   app.use("/api/pricing", pricingRouter);
   app.use("/api/settings", settingsRouter);
+  app.use("/api/orchestration", orchestrationRouter);
 
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  // Usage limits — reads the cached data from the status line's API call
+  app.get("/api/usage", (_req, res) => {
+    // statusline.sh always writes to /tmp/claude/ (not $TMPDIR)
+    const cacheFile = "/tmp/claude/statusline-usage-cache.json";
+    try {
+      if (fs.existsSync(cacheFile)) {
+        const data = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+        res.json(data);
+      } else {
+        res.json(null);
+      }
+    } catch {
+      res.json(null);
+    }
   });
 
   return app;
@@ -129,6 +148,73 @@ if (require.main === module) {
     },
     2 * 60 * 1000
   );
+
+  // === Orchestration: Task queue sync ===
+  // Polls the task-queue volume every 10 seconds to mirror state into dashboard DB
+  const TASK_QUEUE_PATH = process.env.TASK_QUEUE_PATH || null;
+
+  let _tqDatabase;
+  try {
+    _tqDatabase = require("better-sqlite3");
+  } catch {
+    try {
+      _tqDatabase = require("./compat-sqlite");
+    } catch {
+      _tqDatabase = null;
+    }
+  }
+
+  function syncTaskQueue() {
+    if (!TASK_QUEUE_PATH || !_tqDatabase) return;
+    try {
+      if (!fs.existsSync(TASK_QUEUE_PATH)) return;
+      const tqDb = new _tqDatabase(TASK_QUEUE_PATH, { readonly: true });
+      tqDb.pragma("busy_timeout = 2000");
+
+      const tasks = tqDb.prepare("SELECT * FROM tasks").all();
+      const upsert = cleanupDb.stmts.upsertTaskCache;
+
+      const sync = cleanupDb.db.transaction(() => {
+        for (const t of tasks) {
+          upsert.run(t.id, t.parent_id, t.title, t.status, t.project,
+            t.created_by, t.claimed_by, t.checkpoint, t.retry_count, t.error,
+            t.created_at, t.updated_at);
+        }
+      });
+      sync();
+      tqDb.close();
+
+      broadcast("task_queue_updated", { count: tasks.length });
+    } catch (err) {
+      if (process.env.NODE_ENV !== "production") {
+        console.log("Task queue sync skipped:", err.message);
+      }
+    }
+  }
+
+  if (TASK_QUEUE_PATH) {
+    setInterval(syncTaskQueue, 10000);
+    syncTaskQueue();
+    console.log(`Task queue polling: ${TASK_QUEUE_PATH}`);
+  }
+
+  // === Orchestration: Checkpoint watcher ===
+  // Watches _Claude/checkpoints/ for real-time phase progress updates
+  const VAULT_CHECKPOINT_DIR = process.env.VAULT_CHECKPOINT_DIR || null;
+
+  if (VAULT_CHECKPOINT_DIR && fs.existsSync(VAULT_CHECKPOINT_DIR)) {
+    fs.watch(VAULT_CHECKPOINT_DIR, { recursive: true }, (eventType, filename) => {
+      if (filename?.endsWith("checkpoint.yaml") || filename?.endsWith("checkpoint.yml")) {
+        const fullPath = path.join(VAULT_CHECKPOINT_DIR, filename);
+        const taskId = path.basename(path.dirname(fullPath));
+        try {
+          const content = fs.readFileSync(fullPath, "utf8");
+          broadcast("checkpoint_updated", { task_id: taskId, raw: content });
+        } catch {}
+      }
+    });
+    console.log(`Checkpoint watcher: ${VAULT_CHECKPOINT_DIR}`);
+  }
 
   // Auto-import legacy sessions and backfill compaction tracking on startup
   const { importAllSessions, backfillCompactions } = require("../scripts/import-history");
