@@ -11,8 +11,22 @@ export interface Session {
   started_at: string;
   ended_at: string | null;
   metadata: string | null;
+  context_window?: number;
   agent_count?: number;
   last_activity?: string;
+}
+
+/** Max context window sizes by model pattern (in tokens) */
+export function getMaxContextTokens(model: string | null): number {
+  if (!model) return 200000;
+  const m = model.toLowerCase();
+  // [1m] suffix explicitly indicates 1M context
+  if (m.includes("[1m]")) return 1000000;
+  if (m.includes("opus") && (m.includes("4-6") || m.includes("4-5"))) return 1000000;
+  if (m.includes("opus")) return 200000;
+  if (m.includes("sonnet")) return 200000;
+  if (m.includes("haiku")) return 200000;
+  return 200000;
 }
 
 export interface Agent {
@@ -104,6 +118,24 @@ export interface CostResult {
   breakdown: CostBreakdown[];
 }
 
+export interface UsageBucket {
+  utilization: number;
+  resets_at: string | null;
+}
+
+export interface UsageData {
+  five_hour: UsageBucket | null;
+  seven_day: UsageBucket | null;
+  seven_day_sonnet: UsageBucket | null;
+  seven_day_opus: UsageBucket | null;
+  extra_usage: {
+    is_enabled: boolean;
+    monthly_limit: number | null;
+    used_credits: number | null;
+    utilization: number | null;
+  } | null;
+}
+
 export interface WSMessage {
   type: "session_created" | "session_updated" | "agent_created" | "agent_updated" | "new_event";
   data: Session | Agent | DashboardEvent;
@@ -172,4 +204,66 @@ export const SESSION_STATUS_CONFIG: Record<
     color: "text-yellow-400",
     bg: "bg-yellow-500/10 border-yellow-500/20",
   },
+};
+
+// Orchestration types
+export interface OrchestrationSession {
+  session_id: string;
+  worker_id: string;
+  task_id: string | null;
+  worker_tier: "executive" | "worker";
+  parent_session_id: string | null;
+  session_status: string;
+  session_name: string;
+  created_at: string;
+  agents: AgentTreeNode[];
+}
+
+export interface AgentTreeNode {
+  id: string;
+  name: string;
+  type: "main" | "subagent";
+  status: AgentStatus;
+  current_tool: string | null;
+  started_at: string;
+  ended_at: string | null;
+  children: AgentTreeNode[];
+}
+
+export interface TaskQueueItem {
+  id: string;
+  parent_id: string | null;
+  title: string;
+  status: "pending" | "claimed" | "running" | "completed" | "failed";
+  project: string | null;
+  created_by: string;
+  claimed_by: string | null;
+  checkpoint: string | null;
+  retry_count: number;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  sessions: OrchestrationSession[];
+  subtasks: TaskQueueItem[];
+}
+
+export interface OrchestrationTree {
+  tasks: TaskQueueItem[];
+}
+
+export interface OrchestrationStats {
+  pending: number;
+  claimed: number;
+  running: number;
+  completed: number;
+  failed: number;
+  active_workers: number;
+}
+
+export const TASK_STATUS_CONFIG: Record<string, { label: string; color: string; icon: string }> = {
+  pending: { label: "Pending", color: "text-gray-400", icon: "○" },
+  claimed: { label: "Claimed", color: "text-blue-400", icon: "◉" },
+  running: { label: "Running", color: "text-yellow-400", icon: "⚡" },
+  completed: { label: "Completed", color: "text-green-400", icon: "✓" },
+  failed: { label: "Failed", color: "text-red-400", icon: "✕" },
 };
