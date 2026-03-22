@@ -56,8 +56,8 @@ export function Sidebar({ wsConnected, collapsed, onToggle }: SidebarProps) {
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <h1 className="text-sm font-semibold text-gray-100 truncate">Agent Dashboard</h1>
-              <p className="text-[11px] text-gray-500">Claude Code Monitor</p>
+              <h1 className="text-sm font-semibold text-gray-100 truncate">Control Centre</h1>
+              <p className="text-[11px] text-gray-500">Agentic AI &middot; v1.0.0</p>
             </div>
           )}
         </div>
