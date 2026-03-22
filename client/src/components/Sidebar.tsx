@@ -1,6 +1,7 @@
 import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
+  ListTodo,
   Columns3,
   FolderOpen,
   Activity,
@@ -17,6 +18,7 @@ import {
 
 const NAV_ITEMS = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
+  { to: "/tasks", icon: ListTodo, label: "Tasks" },
   { to: "/kanban", icon: Columns3, label: "Agent Board" },
   { to: "/orchestration", icon: GitBranch, label: "Orchestration" },
   { to: "/sessions", icon: FolderOpen, label: "Sessions" },
