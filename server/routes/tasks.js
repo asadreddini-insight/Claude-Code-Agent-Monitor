@@ -126,4 +126,131 @@ router.delete("/:id", (req, res) => {
   res.json({ deleted: true });
 });
 
+// POST /api/tasks/:id/validate
+router.post("/:id/validate", (req, res) => {
+  const row = stmts.getUserTask.get(req.params.id);
+  if (!row) {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "Task not found" } });
+  }
+  const task = parseTask(row);
+  const checks = [];
+
+  // Title
+  checks.push({ label: "Title provided", passed: !!task.title?.trim() });
+
+  // Description
+  checks.push({
+    label: "Description has context",
+    passed: !!task.description?.trim() && task.description.trim().length >= 10,
+  });
+
+  // Expectations
+  checks.push({ label: "Expectations defined", passed: !!task.expectations?.trim() });
+
+  // File paths exist
+  if (task.file_paths.length > 0) {
+    const valid = task.file_paths.filter((p) => fs.existsSync(p));
+    checks.push({
+      label: "File paths exist on disk",
+      passed: valid.length === task.file_paths.length,
+      details: `${valid.length}/${task.file_paths.length} paths valid`,
+    });
+  } else {
+    checks.push({ label: "File paths provided", passed: false });
+  }
+
+  // Priority
+  checks.push({
+    label: "Priority set",
+    passed: task.priority !== "medium",
+    details: task.priority === "medium" ? "Defaults to medium" : undefined,
+  });
+
+  const ready = checks.every((c) => c.passed);
+  res.json({ checks, ready });
+});
+
+// POST /api/tasks/:id/dispatch
+router.post("/:id/dispatch", (req, res) => {
+  const row = stmts.getUserTask.get(req.params.id);
+  if (!row) {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "Task not found" } });
+  }
+  const task = parseTask(row);
+
+  if (task.status === "dispatched") {
+    return res.status(400).json({
+      error: { code: "ALREADY_DISPATCHED", message: "Task already dispatched" },
+    });
+  }
+
+  const queueTaskId = crypto.randomUUID();
+  const metadata = JSON.stringify({
+    description: task.description,
+    expectations: task.expectations,
+    file_paths: task.file_paths,
+    project_root: task.project_root,
+    priority: task.priority,
+    source: "control-centre",
+  });
+
+  // Write to task_queue_cache
+  stmts.upsertTaskCache.run(
+    queueTaskId,
+    null, // parent_id
+    task.title,
+    "pending",
+    task.project_root,
+    "host",
+    null, // claimed_by
+    null, // checkpoint
+    0,    // retry_count
+    null, // error
+    new Date().toISOString(),
+    new Date().toISOString()
+  );
+
+  // Store metadata on the cache entry (if column exists)
+  try {
+    const db = require("../db").db;
+    db.prepare("UPDATE task_queue_cache SET metadata = ? WHERE id = ?").run(metadata, queueTaskId);
+  } catch {
+    // metadata column may not exist yet — non-fatal
+  }
+
+  // Write to real task queue if TASK_QUEUE_PATH is set
+  const taskQueuePath = process.env.TASK_QUEUE_PATH;
+  if (taskQueuePath && fs.existsSync(taskQueuePath)) {
+    try {
+      const Database = require("better-sqlite3");
+      const taskDb = new Database(taskQueuePath);
+      taskDb.prepare(
+        `INSERT OR IGNORE INTO tasks (id, parent_id, title, status, project, created_by, claimed_by, checkpoint, retry_count, error, metadata, created_at, updated_at)
+         VALUES (?, NULL, ?, 'pending', ?, 'host', NULL, NULL, 0, NULL, ?, ?, ?)`
+      ).run(
+        queueTaskId,
+        task.title,
+        task.project_root,
+        metadata,
+        new Date().toISOString(),
+        new Date().toISOString()
+      );
+      taskDb.close();
+    } catch (err) {
+      console.error("Failed to write to task queue:", err.message);
+    }
+  }
+
+  // Update user task
+  stmts.updateUserTask.run(
+    null, null, null, null, null, null,
+    "dispatched", null, queueTaskId, null,
+    req.params.id
+  );
+
+  const updated = parseTask(stmts.getUserTask.get(req.params.id));
+  broadcast("task:dispatched", { task: updated, queue_task_id: queueTaskId });
+  res.json({ task: updated, queue_task_id: queueTaskId });
+});
+
 module.exports = router;
