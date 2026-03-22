@@ -15,7 +15,7 @@ export function TaskQueueSummary({ stats }: TaskQueueSummaryProps) {
       </h3>
       <div className="space-y-2">
         {STATUS_ORDER.map((key) => {
-          const config = TASK_STATUS_CONFIG[key];
+          const config = TASK_STATUS_CONFIG[key] ?? { label: key, color: "text-gray-400", icon: "?" };
           const count = stats[key];
           return (
             <div key={key} className="flex items-center justify-between">

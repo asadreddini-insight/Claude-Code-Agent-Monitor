@@ -14,15 +14,13 @@ function parsePhases(yaml: string): Phase[] {
   const blocks = yaml.split(/(?=^\s*-\s+name:)/m);
   for (const block of blocks) {
     const nameMatch = block.match(/^\s*-\s+name:\s*(.+)/m);
-    if (!nameMatch) continue;
+    if (!nameMatch?.[1]) continue;
     const name = nameMatch[1].trim();
     const statusMatch = block.match(/^\s+status:\s*(.+)/m);
-    const status = statusMatch ? statusMatch[1].trim() : "pending";
+    const status = statusMatch?.[1]?.trim() ?? "pending";
     const completedAtMatch = block.match(/^\s+completed_at:\s*(.+)/m);
-    const completedAt =
-      completedAtMatch && completedAtMatch[1].trim() !== "null"
-        ? completedAtMatch[1].trim()
-        : null;
+    const rawCompleted = completedAtMatch?.[1]?.trim();
+    const completedAt = rawCompleted && rawCompleted !== "null" ? rawCompleted : null;
     phases.push({ name, status, completedAt });
   }
   return phases;
