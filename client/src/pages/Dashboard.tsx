@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { eventBus } from "../lib/eventBus";
+import { TaskDashboardWidget } from "../components/TaskDashboardWidget";
 import { StatCard } from "../components/StatCard";
 import { AgentCard } from "../components/AgentCard";
 import { AgentStatusBadge } from "../components/StatusBadge";
@@ -346,6 +347,9 @@ export function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* My Tasks */}
+      <TaskDashboardWidget onReload={load} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Active agents */}
