@@ -11,6 +11,7 @@ import {
   GitBranch,
   ChevronDown,
   ChevronRight,
+  Gauge,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { eventBus } from "../lib/eventBus";
@@ -19,7 +20,7 @@ import { AgentCard } from "../components/AgentCard";
 import { AgentStatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { timeAgo, fmt, fmtCost } from "../lib/format";
-import type { Stats, Agent, DashboardEvent, WSMessage } from "../lib/types";
+import type { Stats, Agent, Session, DashboardEvent, WSMessage, UsageData } from "../lib/types";
 
 export function Dashboard() {
   const navigate = useNavigate();
@@ -28,12 +29,14 @@ export function Dashboard() {
   const [recentEvents, setRecentEvents] = useState<DashboardEvent[]>([]);
   const [totalCost, setTotalCost] = useState<number | null>(null);
   const [allSubagents, setAllSubagents] = useState<Agent[]>([]);
+  const [sessionsMap, setSessionsMap] = useState<Map<string, Session>>(new Map());
   const [expandedAgents, setExpandedAgents] = useState<Set<string>>(new Set());
+  const [usage, setUsage] = useState<UsageData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [statsRes, workingRes, connectedRes, idleRes, waitingRes, eventsRes, costRes] =
+      const [statsRes, workingRes, connectedRes, idleRes, waitingRes, eventsRes, costRes, usageRes] =
         await Promise.all([
           api.stats.get(),
           api.agents.list({ status: "working", limit: 20 }),
@@ -42,7 +45,9 @@ export function Dashboard() {
           api.agents.list({ status: "waiting", limit: 20 }),
           api.events.list({ limit: 15 }),
           api.pricing.totalCost(),
+          api.usage.get().catch(() => null),
         ]);
+      setUsage(usageRes);
       setStats(statsRes);
       const active = [
         ...workingRes.agents,
@@ -55,15 +60,23 @@ export function Dashboard() {
       setTotalCost(costRes.total_cost);
       setError(null);
 
-      // Fetch all subagents for each active main agent's session
+      // Fetch all subagents and session data for each active main agent's session
       const activeSessionIds = [
         ...new Set(active.filter((a) => a.type === "main").map((a) => a.session_id)),
       ];
-      const subagentResults = await Promise.all(
-        activeSessionIds.map((sid) => api.agents.list({ session_id: sid, limit: 100 }))
-      );
+      const [subagentResults, sessionResults] = await Promise.all([
+        Promise.all(
+          activeSessionIds.map((sid) => api.agents.list({ session_id: sid, limit: 100 }))
+        ),
+        Promise.all(activeSessionIds.map((sid) => api.sessions.get(sid))),
+      ]);
       const subs = subagentResults.flatMap((r) => r.agents).filter((a) => a.type === "subagent");
       setAllSubagents(subs);
+      const sMap = new Map<string, Session>();
+      for (const r of sessionResults) {
+        if (r.session) sMap.set(r.session.id, r.session);
+      }
+      setSessionsMap(sMap);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load data");
     }
@@ -179,6 +192,85 @@ export function Dashboard() {
         />
       </div>
 
+      {/* Usage limits */}
+      {usage && (
+        <div>
+          <h3 className="text-sm font-medium text-gray-300 mb-4 flex items-center gap-2">
+            <Gauge className="w-4 h-4" />
+            Usage Limits
+          </h3>
+          <div className="grid grid-cols-2 gap-4">
+            {(() => {
+              const buckets: Array<{
+                label: string;
+                bucket: { utilization: number; resets_at: string | null } | null;
+                resetStyle: "time" | "datetime";
+              }> = [
+                { label: "5-Hour", bucket: usage?.five_hour ?? null, resetStyle: "time" },
+                { label: "7-Day", bucket: usage?.seven_day ?? null, resetStyle: "datetime" },
+              ];
+
+              return (
+                <>
+                  {buckets.map(({ label, bucket, resetStyle }) => {
+                    const pct = bucket ? Math.round(bucket.utilization) : 0;
+                    const hasData = bucket !== null && bucket !== undefined;
+                    const barColor =
+                      pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-orange-500" : pct >= 50 ? "bg-yellow-500" : "bg-emerald-500";
+                    const textColor =
+                      pct >= 90 ? "text-red-400" : pct >= 70 ? "text-orange-400" : pct >= 50 ? "text-yellow-400" : "text-emerald-400";
+
+                    const resetTime = bucket?.resets_at
+                      ? (() => {
+                          try {
+                            const d = new Date(bucket.resets_at);
+                            if (resetStyle === "time")
+                              return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                            return (
+                              d.toLocaleDateString([], { month: "short", day: "numeric" }) +
+                              ", " +
+                              d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                            );
+                          } catch {
+                            return null;
+                          }
+                        })()
+                      : null;
+
+                    return (
+                      <div key={label} className="card p-4">
+                        <div className="text-[11px] font-medium text-gray-500 uppercase tracking-wider mb-2">
+                          {label}
+                        </div>
+                        <div className="flex items-end gap-1.5 mb-2">
+                          <span className={`text-xl font-semibold ${hasData ? textColor : "text-gray-600"}`}>
+                            {hasData ? `${pct}%` : "-"}
+                          </span>
+                        </div>
+                        {hasData && (
+                          <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden mb-1.5">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                        {resetTime && (
+                          <p className="text-[10px] text-gray-600">
+                            Resets {resetTime}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Active agents */}
         <div>
@@ -234,7 +326,7 @@ export function Dashboard() {
                           </span>
                         )}
                         <div className="flex-1">
-                          <AgentCard agent={main} />
+                          <AgentCard agent={main} session={sessionsMap.get(main.session_id)} />
                         </div>
                       </div>
 
@@ -244,7 +336,7 @@ export function Dashboard() {
                             <div key={sub.id} className="flex items-center gap-2">
                               <GitBranch className="w-3 h-3 text-violet-400 flex-shrink-0" />
                               <div className="flex-1">
-                                <AgentCard agent={sub} />
+                                <AgentCard agent={sub} session={sessionsMap.get(sub.session_id)} />
                               </div>
                             </div>
                           ))}

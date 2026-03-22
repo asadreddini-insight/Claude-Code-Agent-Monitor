@@ -1,5 +1,5 @@
 const { Router } = require("express");
-const { stmts } = require("../db");
+const { stmts, db } = require("../db");
 
 const router = Router();
 
@@ -79,6 +79,37 @@ router.get("/task/:taskId", (req, res) => {
     sessions: orchSessions,
     subtasks,
   });
+});
+
+// GET /api/orchestration/alerts — recent security alerts from hook events
+router.get("/alerts", (req, res) => {
+  const events = db.prepare(`
+    SELECT e.created_at, e.session_id, e.summary, e.data,
+           os.worker_id, os.worker_tier
+    FROM events e
+    LEFT JOIN orchestration_sessions os ON e.session_id = os.session_id
+    WHERE json_extract(e.data, '$.security_alerts') IS NOT NULL
+    ORDER BY e.created_at DESC
+    LIMIT 50
+  `).all();
+
+  const alerts = events.map(e => {
+    let securityAlerts = [];
+    try {
+      const data = JSON.parse(e.data);
+      securityAlerts = data.security_alerts || [];
+    } catch {}
+    return {
+      timestamp: e.created_at,
+      session_id: e.session_id,
+      worker_id: e.worker_id || "unknown",
+      worker_tier: e.worker_tier || "worker",
+      alerts: securityAlerts,
+      tool_context: e.summary,
+    };
+  }).filter(e => e.alerts.length > 0);
+
+  res.json({ alerts, total: alerts.length });
 });
 
 module.exports = router;

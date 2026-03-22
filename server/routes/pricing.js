@@ -107,6 +107,32 @@ router.get("/cost", (_req, res) => {
   res.json(result);
 });
 
+// GET /api/pricing/cost/period/:days - Get cost for the last N days
+router.get("/cost/period/:days", (req, res) => {
+  const days = parseInt(req.params.days, 10) || 30;
+  const tokenRows = db
+    .prepare(
+      `SELECT t.model,
+        SUM(t.input_tokens + t.baseline_input) as input_tokens,
+        SUM(t.output_tokens + t.baseline_output) as output_tokens,
+        SUM(t.cache_read_tokens + t.baseline_cache_read) as cache_read_tokens,
+        SUM(t.cache_write_tokens + t.baseline_cache_write) as cache_write_tokens
+      FROM token_usage t
+      JOIN sessions s ON s.id = t.session_id
+      WHERE s.started_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ? || ' days')
+      GROUP BY t.model`
+    )
+    .all(days);
+  const rules = stmts.listPricing.all();
+  const result = calculateCost(tokenRows, rules);
+  const sessionCount = db
+    .prepare(
+      "SELECT COUNT(*) as count FROM sessions WHERE started_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ? || ' days')"
+    )
+    .get(days);
+  res.json({ ...result, sessions: sessionCount.count, days });
+});
+
 // GET /api/pricing/cost/:sessionId - Get cost for a specific session
 router.get("/cost/:sessionId", (req, res) => {
   const tokenRows = stmts.getTokensBySession.all(req.params.sessionId);

@@ -267,3 +267,22 @@ export const TASK_STATUS_CONFIG: Record<string, { label: string; color: string; 
   completed: { label: "Completed", color: "text-green-400", icon: "✓" },
   failed: { label: "Failed", color: "text-red-400", icon: "✕" },
 };
+
+export interface SecurityAlert {
+  timestamp: string;
+  session_id: string;
+  worker_id: string;
+  worker_tier: string;
+  alerts: string[];
+  tool_context: string | null;
+}
+
+export const ALERT_SEVERITY_CONFIG: Record<string, { color: string; bg: string }> = {
+  EXFIL: { color: "text-red-400", bg: "bg-red-500/10" },
+  L3_ACCESS: { color: "text-orange-400", bg: "bg-orange-500/10" },
+  L4_ACCESS: { color: "text-red-400", bg: "bg-red-500/10" },
+  GIT_BYPASS: { color: "text-blue-400", bg: "bg-blue-500/10" },
+  SECRETS: { color: "text-yellow-400", bg: "bg-yellow-500/10" },
+  DESTRUCTIVE: { color: "text-red-400", bg: "bg-red-500/10" },
+  PERMISSIONS: { color: "text-orange-400", bg: "bg-orange-500/10" },
+};

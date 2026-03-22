@@ -6,6 +6,7 @@ import type {
   ModelPricing,
   Session,
   Stats,
+  UsageData,
 } from "./types";
 
 const BASE = "/api";
@@ -105,6 +106,10 @@ export const api = {
       }>("/settings/cleanup", { method: "POST", body: JSON.stringify(params) }),
   },
 
+  usage: {
+    get: () => request<UsageData | null>("/usage"),
+  },
+
   pricing: {
     list: () => request<{ pricing: ModelPricing[] }>("/pricing"),
     upsert: (data: Omit<ModelPricing, "updated_at">) =>
@@ -117,6 +122,8 @@ export const api = {
         method: "DELETE",
       }),
     totalCost: () => request<CostResult>("/pricing/cost"),
+    periodCost: (days: number) =>
+      request<CostResult & { sessions: number; days: number }>(`/pricing/cost/period/${days}`),
     sessionCost: (sessionId: string) =>
       request<CostResult>(`/pricing/cost/${encodeURIComponent(sessionId)}`),
   },

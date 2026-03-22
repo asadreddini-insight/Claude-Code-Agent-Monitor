@@ -1,18 +1,49 @@
-import { Bot, GitBranch, Clock, Wrench } from "lucide-react";
+import { Bot, GitBranch, Clock, Wrench, FolderOpen } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { AgentStatusBadge } from "./StatusBadge";
-import type { Agent } from "../lib/types";
+import type { Agent, Session } from "../lib/types";
+import { getMaxContextTokens } from "../lib/types";
 import { formatDuration, timeAgo } from "../lib/format";
 
 interface AgentCardProps {
   agent: Agent;
+  session?: Session | null;
   onClick?: () => void;
 }
 
-export function AgentCard({ agent, onClick }: AgentCardProps) {
+function formatTokenCount(tokens: number): string {
+  if (tokens >= 1000000) return `${(tokens / 1000000).toFixed(1)}M`;
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(0)}K`;
+  return String(tokens);
+}
+
+function getContextColor(pct: number): string {
+  if (pct >= 90) return "bg-red-500";
+  if (pct >= 75) return "bg-orange-500";
+  if (pct >= 50) return "bg-yellow-500";
+  if (pct >= 25) return "bg-emerald-500";
+  return "bg-blue-500";
+}
+
+function getContextTextColor(pct: number): string {
+  if (pct >= 90) return "text-red-400";
+  if (pct >= 75) return "text-orange-400";
+  if (pct >= 50) return "text-yellow-400";
+  return "text-gray-500";
+}
+
+export function AgentCard({ agent, session, onClick }: AgentCardProps) {
   const navigate = useNavigate();
   const isActive = agent.status === "working" || agent.status === "connected";
   const isWaiting = agent.status === "waiting";
+
+  const contextTokens = session?.context_window || 0;
+  const maxContext = getMaxContextTokens(session?.model || null);
+  const contextPct = maxContext > 0 ? Math.min(100, Math.round((contextTokens / maxContext) * 100)) : 0;
+  const showContext = agent.type === "main" && contextTokens > 0;
+
+  const cwd = session?.cwd || null;
+  const shortCwd = cwd ? cwd.replace(/^\/Users\/[^/]+\//, "~/") : null;
 
   function handleClick() {
     if (onClick) {
@@ -58,8 +89,32 @@ export function AgentCard({ agent, onClick }: AgentCardProps) {
         <AgentStatusBadge status={agent.status} />
       </div>
 
+      {shortCwd && (
+        <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mb-2 truncate">
+          <FolderOpen className="w-3 h-3 flex-shrink-0" />
+          <span className="font-mono truncate">{shortCwd}</span>
+        </div>
+      )}
+
       {agent.task && (
         <p className="text-xs text-gray-400 mb-3 line-clamp-2 leading-relaxed">{agent.task}</p>
+      )}
+
+      {showContext && (
+        <div className="mb-3">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] text-gray-500 uppercase tracking-wider">Context</span>
+            <span className={`text-[10px] font-mono ${getContextTextColor(contextPct)}`}>
+              {formatTokenCount(contextTokens)} / {formatTokenCount(maxContext)} ({contextPct}%)
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${getContextColor(contextPct)}`}
+              style={{ width: `${contextPct}%` }}
+            />
+          </div>
+        </div>
       )}
 
       <div className="flex items-center gap-4 text-[11px] text-gray-500">

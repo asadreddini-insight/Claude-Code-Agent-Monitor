@@ -218,7 +218,7 @@ export function SessionDetail() {
                             </span>
                           )}
                           <div className="flex-1">
-                            <AgentCard agent={main} />
+                            <AgentCard agent={main} session={session} />
                           </div>
                         </div>
 
@@ -229,7 +229,7 @@ export function SessionDetail() {
                               <div key={sub.id} className="flex items-center gap-2">
                                 <GitBranch className="w-3 h-3 text-violet-400 flex-shrink-0" />
                                 <div className="flex-1">
-                                  <AgentCard agent={sub} />
+                                  <AgentCard agent={sub} session={session} />
                                 </div>
                               </div>
                             ))}
@@ -257,7 +257,7 @@ export function SessionDetail() {
                       </p>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                         {orphans.map((agent) => (
-                          <AgentCard key={agent.id} agent={agent} />
+                          <AgentCard key={agent.id} agent={agent} session={session} />
                         ))}
                       </div>
                     </div>
