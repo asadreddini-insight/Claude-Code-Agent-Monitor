@@ -133,6 +133,28 @@ db.exec(`
       updated_at    TEXT,
       synced_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   );
+
+  CREATE TABLE IF NOT EXISTS user_tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    expectations TEXT,
+    file_paths TEXT,
+    project_root TEXT,
+    priority TEXT NOT NULL DEFAULT 'medium'
+      CHECK(priority IN ('low','medium','high','critical')),
+    status TEXT NOT NULL DEFAULT 'draft'
+      CHECK(status IN ('draft','ready','dispatched','completed','archived')),
+    target TEXT DEFAULT 'general'
+      CHECK(target IN ('general','executive')),
+    dispatched_task_id TEXT,
+    ai_review_result TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_user_tasks_status ON user_tasks(status);
+  CREATE INDEX IF NOT EXISTS idx_user_tasks_updated ON user_tasks(updated_at DESC);
 `);
 
 // Seed default model pricing if table is empty
@@ -235,6 +257,13 @@ try {
   db.prepare("SELECT context_window FROM sessions LIMIT 1").get();
 } catch {
   db.prepare("ALTER TABLE sessions ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0").run();
+}
+
+// Migrate: add metadata column to task_queue_cache for dispatch context
+try {
+  db.prepare("SELECT metadata FROM task_queue_cache LIMIT 1").get();
+} catch {
+  db.prepare("ALTER TABLE task_queue_cache ADD COLUMN metadata TEXT").run();
 }
 
 // Migrate: fix FK references that may point to 'agents_old' (from a partial prior migration)
@@ -568,6 +597,53 @@ const stmts = {
   ),
   taskCacheStats: db.prepare(
     `SELECT status, COUNT(*) as count FROM task_queue_cache GROUP BY status`
+  ),
+
+  // User tasks
+  listUserTasks: db.prepare(
+    "SELECT * FROM user_tasks ORDER BY updated_at DESC LIMIT ? OFFSET ?"
+  ),
+  listUserTasksByStatus: db.prepare(
+    "SELECT * FROM user_tasks WHERE status = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?"
+  ),
+  listUserTasksByPriority: db.prepare(
+    "SELECT * FROM user_tasks WHERE priority = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?"
+  ),
+  listUserTasksByStatusAndPriority: db.prepare(
+    "SELECT * FROM user_tasks WHERE status = ? AND priority = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?"
+  ),
+  getUserTask: db.prepare("SELECT * FROM user_tasks WHERE id = ?"),
+  insertUserTask: db.prepare(
+    `INSERT INTO user_tasks (id, title, description, priority, status, target, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'draft', 'general', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`
+  ),
+  updateUserTask: db.prepare(
+    `UPDATE user_tasks SET
+       title = COALESCE(?, title),
+       description = COALESCE(?, description),
+       expectations = COALESCE(?, expectations),
+       file_paths = COALESCE(?, file_paths),
+       project_root = COALESCE(?, project_root),
+       priority = COALESCE(?, priority),
+       status = COALESCE(?, status),
+       target = COALESCE(?, target),
+       dispatched_task_id = COALESCE(?, dispatched_task_id),
+       ai_review_result = COALESCE(?, ai_review_result),
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE id = ?`
+  ),
+  deleteUserTask: db.prepare("DELETE FROM user_tasks WHERE id = ?"),
+  userTaskStats: db.prepare(
+    "SELECT status, COUNT(*) as count FROM user_tasks GROUP BY status"
+  ),
+  listRecentUserTasks: db.prepare(
+    "SELECT * FROM user_tasks WHERE status != 'archived' ORDER BY updated_at DESC LIMIT ?"
+  ),
+  syncUserTaskStatus: db.prepare(
+    `UPDATE user_tasks SET
+       status = ?,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE dispatched_task_id = ? AND status = 'dispatched'`
   ),
 };
 
