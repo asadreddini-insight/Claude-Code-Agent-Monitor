@@ -12,7 +12,7 @@ interface DispatchModalProps {
 export function DispatchModal({ task, onClose, onDispatched }: DispatchModalProps) {
   const [checks, setChecks] = useState<ValidationCheck[]>([]);
   const [validating, setValidating] = useState(true);
-  const [allPassed, setAllPassed] = useState(false);
+  const [, setAllPassed] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [aiReview, setAiReview] = useState<AIReviewResult | null>(task.ai_review_result);
   const [aiLoading, setAiLoading] = useState(false);
