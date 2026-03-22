@@ -7,6 +7,10 @@ import type {
   Session,
   Stats,
   UsageData,
+  UserTask,
+  ValidationResult,
+  AIReviewResult,
+  ProjectInfo,
 } from "./types";
 
 const BASE = "/api";
@@ -126,5 +130,45 @@ export const api = {
       request<CostResult & { sessions: number; days: number }>(`/pricing/cost/period/${days}`),
     sessionCost: (sessionId: string) =>
       request<CostResult>(`/pricing/cost/${encodeURIComponent(sessionId)}`),
+  },
+
+  tasks: {
+    list: (params?: { status?: string; priority?: string; limit?: number; offset?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.status) qs.set("status", params.status);
+      if (params?.priority) qs.set("priority", params.priority);
+      if (params?.limit) qs.set("limit", String(params.limit));
+      if (params?.offset) qs.set("offset", String(params.offset));
+      const q = qs.toString();
+      return request<{ tasks: UserTask[] }>(`/tasks${q ? `?${q}` : ""}`);
+    },
+    get: (id: string) => request<{ task: UserTask }>(`/tasks/${encodeURIComponent(id)}`),
+    create: (data: { title: string; description?: string; priority?: string }) =>
+      request<{ task: UserTask }>("/tasks", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    update: (id: string, data: Partial<UserTask>) =>
+      request<{ task: UserTask }>(`/tasks/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(data),
+      }),
+    delete: (id: string) =>
+      request<{ deleted: boolean }>(`/tasks/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    validate: (id: string) =>
+      request<ValidationResult>(`/tasks/${encodeURIComponent(id)}/validate`, {
+        method: "POST",
+      }),
+    aiReview: (id: string) =>
+      request<{ review: AIReviewResult }>(`/tasks/${encodeURIComponent(id)}/ai-review`, {
+        method: "POST",
+      }),
+    dispatch: (id: string) =>
+      request<{ task: UserTask; queue_task_id: string }>(`/tasks/${encodeURIComponent(id)}/dispatch`, {
+        method: "POST",
+      }),
+    projects: () => request<{ projects: ProjectInfo[] }>("/tasks/projects"),
   },
 };

@@ -137,8 +137,8 @@ export interface UsageData {
 }
 
 export interface WSMessage {
-  type: "session_created" | "session_updated" | "agent_created" | "agent_updated" | "new_event" | "task_queue_updated" | "orchestration_updated";
-  data: Session | Agent | DashboardEvent;
+  type: "session_created" | "session_updated" | "agent_created" | "agent_updated" | "new_event" | "task_queue_updated" | "orchestration_updated" | "task:created" | "task:updated" | "task:deleted" | "task:dispatched";
+  data: Session | Agent | DashboardEvent | UserTask | { id: string };
   timestamp: string;
 }
 
@@ -286,3 +286,63 @@ export const ALERT_SEVERITY_CONFIG: Record<string, { color: string; bg: string }
   DESTRUCTIVE: { color: "text-red-400", bg: "bg-red-500/10" },
   PERMISSIONS: { color: "text-orange-400", bg: "bg-orange-500/10" },
 };
+
+// --- User Tasks ---
+
+export type TaskPriority = "low" | "medium" | "high" | "critical";
+export type TaskStatus = "draft" | "ready" | "dispatched" | "completed" | "archived";
+export type TaskTarget = "general" | "executive";
+
+export interface UserTask {
+  id: string;
+  title: string;
+  description: string | null;
+  expectations: string | null;
+  file_paths: string[];
+  project_root: string | null;
+  priority: TaskPriority;
+  status: TaskStatus;
+  target: TaskTarget;
+  dispatched_task_id: string | null;
+  ai_review_result: AIReviewResult | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ValidationCheck {
+  label: string;
+  passed: boolean;
+  details?: string;
+}
+
+export interface ValidationResult {
+  checks: ValidationCheck[];
+  ready: boolean;
+}
+
+export interface AIReviewResult {
+  passed: boolean | null;
+  suggestions: string[];
+  error?: string;
+  reviewed_at: string;
+}
+
+export interface ProjectInfo {
+  name: string;
+  path: string;
+}
+
+export const TASK_PRIORITY_CONFIG = {
+  low:      { label: "Low",      color: "text-gray-400",   bg: "bg-gray-400/10" },
+  medium:   { label: "Medium",   color: "text-blue-400",   bg: "bg-blue-400/10" },
+  high:     { label: "High",     color: "text-orange-400", bg: "bg-orange-400/10" },
+  critical: { label: "Critical", color: "text-red-400",    bg: "bg-red-400/10" },
+} as const;
+
+export const USER_TASK_STATUS_CONFIG = {
+  draft:      { label: "Draft",      color: "text-gray-400",    bg: "bg-gray-400/10" },
+  ready:      { label: "Ready",      color: "text-yellow-400",  bg: "bg-yellow-400/10" },
+  dispatched: { label: "Dispatched", color: "text-green-400",   bg: "bg-green-400/10" },
+  completed:  { label: "Completed",  color: "text-emerald-400", bg: "bg-emerald-400/10" },
+  archived:   { label: "Archived",   color: "text-gray-500",    bg: "bg-gray-500/10" },
+} as const;
